@@ -45,13 +45,18 @@ def test_scores_dataframe(exam_data, sample_scores_data):
 def test_questions_dataframe(exam_data, sample_questions_data):
     """Test questions DataFrame is correctly loaded and calculated."""
     assert isinstance(exam_data.questions, pd.DataFrame), "Questions should be a DataFrame"
-    assert exam_data.questions.head(10).to_dict() == sample_questions_data
+    actual = exam_data.questions.head(10).to_dict()
+    # Correlations differ in the last float digits between libraries
+    assert actual.pop('correlation') == pytest.approx(sample_questions_data.pop('correlation'))
+    assert actual == sample_questions_data
 
 
 def test_items_dataframe(exam_data, sample_items_data):
     """Test items DataFrame is correctly loaded and calculated."""
     assert isinstance(exam_data.items, pd.DataFrame), "Items should be a DataFrame"
-    assert exam_data.items[3:9].head(10).to_dict() == sample_items_data
+    actual = exam_data.items[3:9].head(10).to_dict()
+    assert actual.pop('correlation') == pytest.approx(sample_items_data.pop('correlation'))
+    assert actual == sample_items_data
 
 
 def test_general_statistics(exam_data, expected_general_stats):

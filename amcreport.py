@@ -76,7 +76,7 @@ You receive a table of exam statistics. Reference points from Classical Test The
 for figures that appear in the table:
 - Difficulty: proportion of students answering correctly (0-1, higher = easier)
 - Discrimination: how well a question differentiates high/low performers (-1 to 1, good > 0.3)
-- Correlation: point-biserial correlation between item and total score (-1 to 1, good > 0.2)
+- Correlation: point-biserial correlation between item and total score on the other questions (-1 to 1, good > 0.2)
 - Reliability (Cronbach alpha): internal consistency of the exam (0-1, 0.7 acceptable, 0.8 good)
 
 The commentary should:
@@ -790,16 +790,23 @@ class ExamData:
 
         # Calculate the discrimination index for each question
         discrimination = []  # Create a list to store the results
-        nb_in_groups = round(len(self.marks) * DISCRIMINATION_QUANTILE)
         for question in questions:
             try:
                 # Check if question exists in both groups
                 if question not in top_questions or question not in bottom_questions:
                     discr_index = float('nan')
                 else:
-                    top_count = int((top_mean_df.loc[question]['correct'] == 1).sum())
-                    bottom_count = int((bottom_mean_df.loc[question]['correct'] == 1).sum())
-                    discr_index = (top_count - bottom_count) / nb_in_groups
+                    # Each group is sized by the students who actually saw the question (not
+                    # cancelled, and drawn when questions are picked at random), not by the full
+                    # 27% group, otherwise the index is biased towards 0.
+                    top_seen = top_mean_df.loc[question]
+                    bottom_seen = bottom_mean_df.loc[question]
+                    if len(top_seen) == 0 or len(bottom_seen) == 0:
+                        discr_index = float('nan')
+                    else:
+                        top_rate = (top_seen['correct'] == 1).sum() / len(top_seen)
+                        bottom_rate = (bottom_seen['correct'] == 1).sum() / len(bottom_seen)
+                        discr_index = float(top_rate - bottom_rate)
             except KeyError:
                 # Question doesn't exist in both groups (e.g., no bottom students answered it)
                 discr_index = float('nan')
@@ -832,14 +839,16 @@ class ExamData:
         # Calculate the discrimination index for each question
         # Create a dictionary to store the results
         discrimination: dict[str, list[Any]] = {'question': [], 'answer': [], 'discrimination': []}
-        nb_in_groups = round(len(self.marks) * DISCRIMINATION_QUANTILE)
+        # Number of students of each group who were presented each question
+        top_seen = top_merged_df.groupby('question')['student'].nunique()
+        bottom_seen = bottom_merged_df.groupby('question')['student'].nunique()
         for question in top_sum_df.index.get_level_values('question').unique():
             for answer in top_sum_df.loc[question].index:
                 # Check if this question/answer exists in both groups
-                if (question, answer) in bottom_index_set:
-                    discr_index = (top_sum_df.loc[question, answer]['ticked']
-                                   - bottom_sum_df.loc[question, answer]['ticked']) \
-                                  / nb_in_groups
+                if (question, answer) in bottom_index_set and bottom_seen.get(question, 0) > 0:
+                    discr_index = (top_sum_df.loc[question, answer]['ticked'] / top_seen[question]
+                                   - bottom_sum_df.loc[question, answer]['ticked']
+                                   / bottom_seen[question])
                 else:
                     discr_index = float('nan')
                 discrimination['question'].append(question)
@@ -847,25 +856,43 @@ class ExamData:
                 discrimination['discrimination'].append(discr_index)
         return pd.DataFrame.from_dict(discrimination, orient='columns')
 
+    def _rest_scores(self) -> pd.DataFrame:
+        """
+        Total score of each student excluding the question itself (the "rest" score).
+
+        Correlating an item with a total that contains the item inflates the correlation
+        (the item is part of its own criterion). The corrected item-total correlation uses the
+        total of all the *other* questions instead. Cancelled questions are left out. The rest
+        score is built from the question scores, so it does not depend on the scale of the marks.
+
+        Returns:
+            DataFrame with columns 'student', 'question' and 'rest'.
+        """
+        scores = self.scores
+        if 'cancelled' in scores.columns:
+            scores = scores[scores['cancelled'] == 0]
+        per_question = scores.groupby(['student', 'question'], as_index=False)['score'].sum()
+        per_question['rest'] = (per_question.groupby('student')['score'].transform('sum')
+                                - per_question['score'])
+        return per_question[['student', 'question', 'rest']]
+
     def _item_correlation(self) -> pd.DataFrame:
         """
         Calculate the item correlation for each question.
         :return: DataFrame of item correlations with questions as index
         """
-        if 'cancelled' in self.scores.columns:
-            filtered_scores = self.scores[self.scores['cancelled'] == 0]
-            logger.debug(f"Filtered Scores Columns: {filtered_scores.columns}")
-            logger.debug(f"Marks Columns: {self.marks.columns}")
-
-            merged_df = pd.merge(filtered_scores, self.marks, on='student',
-                                 how="inner", validate="many_to_many")
-        else:
-            merged_df = pd.merge(self.scores, self.marks, on='student', how="inner", validate="many_to_many")
+        filtered_scores = (self.scores[self.scores['cancelled'] == 0]
+                           if 'cancelled' in self.scores.columns else self.scores)
+        logger.debug(f"Filtered Scores Columns: {filtered_scores.columns}")
+        # Keep only the students who have a mark, and correlate with the rest score (corrected
+        # item-total correlation) instead of the total mark.
+        merged_df = filtered_scores.merge(self.marks[['student']].drop_duplicates(), on='student')
+        merged_df = merged_df.merge(self._rest_scores(), on=['student', 'question'])
         item_corr = {}
         questions = merged_df['title'].unique()
         for question in questions:
             item_scores = merged_df.loc[merged_df['title'] == question, 'correct']
-            total_scores = merged_df.loc[merged_df['title'] == question, 'mark']
+            total_scores = merged_df.loc[merged_df['title'] == question, 'rest']
 
             # Suppress ConstantInputWarning when all students have the same score
             with warnings.catch_warnings():
@@ -880,13 +907,9 @@ class ExamData:
         Calculate the outcome correlation for each outcome of each question.
         :return: DataFrame of outcome correlations
         """
-        if 'cancelled' in self.scores.columns:
-            merged_df = pd.merge(self.capture, self.scores[['student', 'question', 'cancelled']],
-                                 on=['student', 'question'], how="inner", validate="many_to_many")
-            merged_df = merged_df[merged_df['cancelled'] == 0].merge(self.marks[['student', 'mark']],
-                                                                         on='student')
-        else:
-            merged_df = self.capture.merge(self.marks[['student', 'mark']], on='student')
+        # Correlate each option with the rest score (total of the other questions); cancelled
+        # questions are absent from the rest scores and therefore dropped by the inner merge.
+        merged_df = self.capture.merge(self._rest_scores(), on=['student', 'question'])
         outcome_corr: dict[str, list[Any]] = {'question': [], 'answer': [], 'correlation': []}
         questions = merged_df['question'].unique()
         for question in questions:
@@ -895,7 +918,7 @@ class ExamData:
                 item_scores = merged_df.loc[
                     (merged_df['question'] == question) & (merged_df['answer'] == answer), 'ticked']
                 total_scores = merged_df.loc[
-                    (merged_df['question'] == question) & (merged_df['answer'] == answer), 'mark']
+                    (merged_df['question'] == question) & (merged_df['answer'] == answer), 'rest']
 
                 # Suppress ConstantInputWarning when all students have the same score
                 with warnings.catch_warnings():
