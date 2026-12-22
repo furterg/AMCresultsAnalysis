@@ -989,8 +989,10 @@ class Charts:
         # Create a subplot with specified dimensions
         plt.subplots(1, 1, figsize=(PLOT_WIDTH, PLOT_HEIGHT))
 
-        # Create a histogram of the 'marks' column with KDE and specified bin count
-        sns.histplot(self.data.marks['mark'], kde=True, bins=self.mark_bins)
+        # 1-mark bars on whole numbers; the +1 gives the top mark its own bar
+        marks = self.data.marks['mark']
+        sns.histplot(marks, kde=True, binwidth=1,
+                     binrange=(np.floor(marks.min()), np.floor(marks.max()) + 1))
 
         # Calculate the average value
         average_value: float = self.data.general_stats['Mean']
