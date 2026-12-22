@@ -64,8 +64,8 @@ MANUAL_CORRECTION_DARKNESS_THRESHOLD = 180  # Pixel darkness threshold for manua
 """Threshold value for detecting manually corrected answer boxes based on pixel darkness"""
 
 # === AI Analysis Constants ===
-CLAUDE_MODEL = "claude-sonnet-5-5"  # Claude Sonnet 5.5 for statistical analysis
-CLAUDE_EFFORT = "low"  # Thinking depth (low|medium|high|xhigh|max); Sonnet 5.5 has no temperature control
+CLAUDE_MODEL = "claude-sonnet-5-6"  # Claude Sonnet 5.6 for statistical analysis
+CLAUDE_EFFORT = "low"  # Thinking depth (low|medium|high|xhigh|max); Sonnet 5.6 has no temperature control
 CLAUDE_MAX_TOKENS = 4096  # Ceiling for thinking + reply (thinking counts toward max_tokens)
 
 # System prompt for the Classical Test Theory commentary printed at the top of the report
